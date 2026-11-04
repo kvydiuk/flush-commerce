@@ -20,3 +20,11 @@ docker compose --profile app up --build
 docker compose down        # keeps DB data
 docker compose down -v     # also deletes the DB volume
 ```
+* Build image and push to DockerHub
+```
+docker buildx build \
+  --platform linux/arm64 \
+  --tag DOCKERHUB_USER/flash-commerce-api:1.0.0 \
+  --push \
+  .
+```
