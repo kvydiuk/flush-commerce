@@ -1,0 +1,58 @@
+# Project Structure
+
+NestJS API deployed to AWS Fargate, publishing to SQS, backed by RDS Postgres. Infrastructure is managed with Terraform and CI/CD runs on GitHub Actions.
+
+```
+flash-commerce/
+├── src/
+│   ├── main.ts                    # bootstrap, shutdown hooks, /health
+│   ├── app.module.ts
+│   ├── config/                    # @nestjs/config + validation of env vars
+│   │   ├── configuration.ts
+│   │   └── env.validation.ts
+│   ├── database/                  # TypeORM/Prisma/Drizzle setup
+│   │   ├── database.module.ts
+│   │   ├── data-source.ts         # used by the migration CLI
+│   │   └── migrations/
+│   ├── messaging/                 # SQS wrapper (@aws-sdk/client-sqs)
+│   │   ├── sqs.module.ts
+│   │   ├── sqs.producer.ts        # sendMessage / sendMessageBatch
+│   │   └── messages/              # typed message contracts
+│   ├── health/                    # @nestjs/terminus: DB ping (used by ALB/ECS)
+│   ├── common/                    # filters, interceptors, logging (pino → CloudWatch)
+│   └── modules/
+│       ├── orders/
+│       │   ├── orders.controller.ts
+│       │   ├── orders.service.ts  # write to DB, then publish to SQS
+│       │   ├── entities/
+│       │   └── dto/
+│       └── products/
+├── test/                          # e2e (Testcontainers Postgres + LocalStack SQS)
+├── docker-compose.yml             # local Postgres + LocalStack
+├── Dockerfile                     # multi-stage, non-root user, runs `node dist/main`
+├── infra/
+│   ├── modules/
+│   │   ├── network/               # VPC, public/private subnets, NAT or VPC endpoints
+│   │   ├── ecr/
+│   │   ├── rds/                   # Postgres in private subnets, SG allowing only ECS
+│   │   ├── sqs/                   # queue + DLQ (redrive policy)
+│   │   ├── ecs-service/           # cluster, task def, service, ALB, autoscaling
+│   │   └── iam/                   # task role (sqs:SendMessage), execution role
+│   ├── envs/
+│   │   ├── dev/                   # main.tf, backend.tf, terraform.tfvars
+│   │   └── prod/
+│   └── bootstrap/                 # S3 state bucket, GitHub OIDC provider and role
+└── .github/workflows/
+    ├── ci.yml                     # PR: lint, typecheck, unit + e2e tests, docker build
+    ├── deploy.yml                 # main: build → push to ECR → run migrations → update ECS
+    └── terraform.yml              # infra/** changes: fmt, validate, plan on PR, apply on merge
+```
+
+## How the pieces connect
+
+- **Credentials:** Store DB credentials in Secrets Manager (use RDS `manage_master_user_password`). Pass them to the container through the task definition's `secrets`. Don't put them in env files.
+- **SQS access:** The task role grants `sqs:SendMessage` on the queue ARN. The AWS SDK picks up these credentials automatically, so no access keys are needed. Pass the queue URL as an env var from Terraform outputs.
+- **Migrations:** Run them as a one-off ECS task (`aws ecs run-task`) before updating the service. Don't run them on app startup.
+- **GitHub → AWS:** Use OIDC to assume an IAM role. Don't store AWS keys in GitHub. Use GitHub environments (`dev`, `prod`) with required reviewers before prod.
+- **Who owns what:** Terraform manages the task definition as a template. CI registers new revisions with the image tag, so add `lifecycle { ignore_changes = [task_definition] }` on the ECS service. Otherwise Terraform and CI will fight over the deployed version.
+- **Reliable publishing (optional):** If a DB write and its SQS message must both happen, use an outbox table. Write the message to the table in the same transaction, then have a worker publish it to SQS.
