@@ -12,6 +12,7 @@ flash-commerce/
 │   │   └── env.validation.ts
 │   ├── database/                  # TypeORM/Prisma/Drizzle setup
 │   │   ├── database.module.ts
+│   │   ├── database.options.ts    # shared DataSourceOptions (app + CLI)
 │   │   ├── data-source.ts         # used by the migration CLI
 │   │   └── migrations/
 │   ├── messaging/                 # SQS wrapper (@aws-sdk/client-sqs)
@@ -56,3 +57,21 @@ flash-commerce/
 - **GitHub → AWS:** Use OIDC to assume an IAM role. Don't store AWS keys in GitHub. Use GitHub environments (`dev`, `prod`) with required reviewers before prod.
 - **Who owns what:** Terraform manages the task definition as a template. CI registers new revisions with the image tag, so add `lifecycle { ignore_changes = [task_definition] }` on the ECS service. Otherwise Terraform and CI will fight over the deployed version.
 - **Reliable publishing (optional):** If a DB write and its SQS message must both happen, use an outbox table. Write the message to the table in the same transaction, then have a worker publish it to SQS.
+
+## Business logic (MVP scope)
+
+| Feature | What it does | Implementation |
+|---|---|---|
+| **Catalog** (`products`) | List and get products | Stored in Postgres; responses cached by the CDN. Live stock is served by a separate, uncached endpoint |
+| **Inventory** | Reserve stock when an order is placed; release reservations that expire | `SELECT … FOR UPDATE` on the inventory row, then the update, in one short transaction. Stock decisions read from the primary, never a replica |
+| **Cart** | Short-lived cart identified by the anonymous JWT | Postgres table with an `expires_at` column |
+| **Expiry cleanup** | Release expired reservations and delete expired carts | EventBridge Scheduler runs a one-off ECS task with the cleanup logic from the app code |
+| **Checkout / Orders** (`orders`) | Place one order per cart | Unique constraint on `orders.cart_id`; the cart is marked `converted`. Flow is reserve → pay → confirm, releasing stock on failure |
+| **Payment** | Mock provider with configurable latency and failure rate | Stub behind a `PaymentProvider` interface. The frontend generates an `Idempotency-Key` and the backend forwards it to the provider (Stripe later) so a retried payment isn't charged twice |
+| **Order events** | Publish `OrderPlaced` / `OrderFailed` events | Outbox table; a worker publishes to SQS, and failed messages go to a DLQ |
+
+**Identity:** Guest checkout only. Creating a cart issues an anonymous signed JWT with `cartId` as a claim, so one user can't read or modify another user's cart. `customerId` is nullable so customer accounts (e.g. Cognito) can be added later.
+
+**Rate limiting:** AWS WAF rate-based rules.
+
+**Out of scope:** customer accounts, promotions, tax, shipping rates, multi-store, CMS and an admin UI.
