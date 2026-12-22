@@ -2,7 +2,7 @@
 
 ## 1. Objective
 
-Deliver the read-only product catalog for the storefront: `GET /v1/products` (keyset-paginated list) and `GET /v1/products/{productId}` (detail), implemented in the existing `ProductsModule` scaffold (`src/modules/products/products.module.ts:5-9`). Responses are anonymous, contain no per-cart/per-user data and are designed to be cached by the CDN (`docs/hlsd.md` → Business logic → Catalog).
+Deliver the read-only product catalog for the storefront: `GET /v1/products` (keyset-paginated list) and `GET /v1/products/{productId}` (detail), implemented in the existing `ProductsModule` scaffold (`src/modules/products/products.module.ts:5-9`). Responses are anonymous, contain no per-cart/per-user data and are designed to be cached by the CDN (`docs/design.md` → Business logic → Catalog).
 
 **Most important constraint:** catalog responses are cacheable and therefore possibly stale — they MUST NOT carry stock, and the `priceAmount` they return is display-only for checkout purposes. Cart/Orders must re-read price from `products` on the primary at add-to-cart/checkout time (see §7.1 RK1).
 
@@ -21,7 +21,7 @@ Deliver the read-only product catalog for the storefront: `GET /v1/products` (ke
 - **Module:** `ProductsModule` (`src/modules/products/`). **Boundary:** `ProductsController` (HTTP). **Delegates to:** `ProductsService` → TypeORM `Repository<Product>` (QueryBuilder for keyset).
 - **Sync request/response**, read-only. Single RDS primary for MVP; the read path is replica-safe (no `FOR UPDATE`, no write) so it can move to a reader endpoint later without code changes beyond the DataSource.
 - **Decoupled from Inventory:** catalog has no knowledge of `inventory` rows. Inventory will own the `inventory` table (FK `inventory.product_id → products.id`) and the live stock endpoint. Tradeoff: storefront makes two calls (cached product + uncached stock) instead of one — accepted, because merging stock into the product payload would make it uncacheable.
-- **Deliberately NOT done:** no write/admin API (admin UI out of scope, `docs/hlsd.md` "Out of scope"), no categories/variants/search, no in-app cache (Redis), no SQS events, no images upload (S3) — `imageUrl` is a stored URL, no exports to other modules in this iteration (see §7.1 RK1 for the planned export), **no Terraform changes** (AWS requirements in §3.5 / §5 are a handoff list for the infra work).
+- **Deliberately NOT done:** no write/admin API (admin UI out of scope, `docs/design.md` "Out of scope"), no categories/variants/search, no in-app cache (Redis), no SQS events, no images upload (S3) — `imageUrl` is a stored URL, no exports to other modules in this iteration (see §7.1 RK1 for the planned export), **no Terraform changes** (AWS requirements in §3.5 / §5 are a handoff list for the infra work).
 - **Data entry:** products are loaded by a seed script (§3.2 `src/database/seeds/`), run locally or as a one-off ECS task like migrations.
 
 ## 2. Endpoints / Interfaces
@@ -30,7 +30,7 @@ Both routes share the `Product` schema (`components/schemas/Product`); the list 
 
 **Route shape.** `main.ts:7` enables `VersioningType.URI` with no global prefix, so routes are `/v1/...`. Controller declaration: `@Controller({ path: 'products', version: '1' })` — `[MOD]` of `products.controller.ts:4`, which currently has no version.
 
-**Auth.** None (public). No guard, no `@ApiBearerAuth`. OpenAPI `security: []`. Rate limiting is AWS WAF (`docs/hlsd.md`), not `@nestjs/throttler`.
+**Auth.** None (public). No guard, no `@ApiBearerAuth`. OpenAPI `security: []`. Rate limiting is AWS WAF (`docs/design.md`), not `@nestjs/throttler`.
 
 **Errors.** Nest built-in `HttpException` body, documented once as `ErrorResponse`:
 
@@ -306,7 +306,7 @@ Out of this plan: `infra/**` (Terraform — handled separately; requirements in 
 
 **RISKY — keyset precision (§7.1 RK2).** JS `Date` has ms precision; default `timestamptz` has µs. A cursor built from a truncated `created_at` would skip/duplicate rows on the boundary. Fix: column precision `3` (ms), so the DB value round-trips exactly through `toISOString()`. Any later change to precision invalidates cursors → bump cursor `v`.
 
-**Migration:** `pnpm migration:generate src/database/migrations/CreateProducts` (script `package.json` builds first, uses `dist/database/data-source.js`). Review the generated file: add `CREATE EXTENSION IF NOT EXISTS pgcrypto` only if targeting PG < 13 (local is `postgres:17-alpine`, `docker-compose.yml`; RDS must be ≥ 13). New table only → backward-compatible, zero-downtime. `src/database/migrations/` does not exist yet; this is the first migration. Run via the one-off ECS task before the service update (`docs/hlsd.md` → Migrations); locally `pnpm migration:run`. `DB_SYNCHRONIZE` stays `false` (`.env.example`).
+**Migration:** `pnpm migration:generate src/database/migrations/CreateProducts` (script `package.json` builds first, uses `dist/database/data-source.js`). Review the generated file: add `CREATE EXTENSION IF NOT EXISTS pgcrypto` only if targeting PG < 13 (local is `postgres:17-alpine`, `docker-compose.yml`; RDS must be ≥ 13). New table only → backward-compatible, zero-downtime. `src/database/migrations/` does not exist yet; this is the first migration. Run via the one-off ECS task before the service update (`docs/design.md` → Migrations); locally `pnpm migration:run`. `DB_SYNCHRONIZE` stays `false` (`.env.example`).
 
 **Durability:** all fields are plain columns of a durable table; no transient source (cart/TTL) is read. Price and name are **live**, not snapshotted — Orders must snapshot `name`, `price_amount`, `currency` onto order lines at checkout (requirement for the future Orders HLSD, not yet written).
 
@@ -404,14 +404,14 @@ No `infra/` changes in this plan. The infra work must provide:
 |---|---|
 | CloudFront distribution → ALB origin | Behaviour `/v1/products*`: cache policy with query-string whitelist `status,sort,limit,cursor`; no cookies; no headers (esp. not `Authorization`) in cache key; **min TTL 0, default TTL 0, max TTL 300** so origin `Cache-Control` drives caching and errors without it are not cached. Origin request policy forwards nothing else. |
 | CloudFront behaviour for stock (Inventory) | `CachingDisabled`, ordered before `/v1/products*` if under that path (§2.3). |
-| AWS WAF | Rate-based rule on the distribution (`docs/hlsd.md`). |
+| AWS WAF | Rate-based rule on the distribution (`docs/design.md`). |
 | RDS Postgres | Engine ≥ 13 (`gen_random_uuid()`). |
 | ECS task role | No new IAM actions — catalog uses only the existing DB connection. |
 | ECS env | `SWAGGER_ENABLED`, `CATALOG_CACHE_CONTROL` (§4). |
 
 **Non-functional targets:** origin p95 < 50 ms for both routes at `limit=50` (index-only range scan + PK fetch); payload ≤ ~40 KB at `limit=50`; CloudFront hit ratio ≥ 90% during a flash sale, so origin RPS ≈ 10% of edge RPS.
 
-**Observability:** CloudFront `CacheHitRate` alarm (< 80% for 5 min), ALB `TargetResponseTime` p95 alarm on `/v1/products*`, ALB 5xx alarm. Structured logging (`src/common/` pino, per `docs/hlsd.md`) does not exist yet; until it does, rely on ALB access logs. No remote calls → no tracing spans needed.
+**Observability:** CloudFront `CacheHitRate` alarm (< 80% for 5 min), ALB `TargetResponseTime` p95 alarm on `/v1/products*`, ALB 5xx alarm. Structured logging (`src/common/` pino, per `docs/design.md`) does not exist yet; until it does, rely on ALB access logs. No remote calls → no tracing spans needed.
 
 **Rollout:** 1) deploy migration task (`CreateProducts`), 2) run seed task (non-prod), 3) update ECS service. No feature flag — new routes only. Rollback: redeploy previous task definition; the `products` table is left in place (harmless, forward-compatible).
 
@@ -423,10 +423,10 @@ No `infra/` changes in this plan. The infra work must provide:
 |---|---|---|---|
 | `SWAGGER_ENABLED` | `SWAGGER_ENABLED` (read in `main.ts`) | `false` | Mount docs at `/docs` (R5). `true` in local/dev only. |
 | `CATALOG_CACHE_CONTROL` | `catalog.cacheControl` | `public, max-age=30, s-maxage=60, stale-while-revalidate=30` | `Cache-Control` for 200s on both routes (R3). |
-| `DB_*` | existing (`database.options.ts:9-13`) | — | Unchanged; in AWS injected from Secrets Manager via task-definition `secrets` (`docs/hlsd.md`). |
+| `DB_*` | existing (`database.options.ts:9-13`) | — | Unchanged; in AWS injected from Secrets Manager via task-definition `secrets` (`docs/design.md`). |
 | `SEED_ALLOW_PROD` | read by `run-seeds.ts` only | unset | Guard against seeding prod. |
 
-No new secrets. `src/config/env.validation.ts` from `docs/hlsd.md` doesn't exist yet; until it does, `catalog.config.ts` applies defaults itself.
+No new secrets. `src/config/env.validation.ts` from `docs/design.md` doesn't exist yet; until it does, `catalog.config.ts` applies defaults itself.
 
 **Swagger wiring (`main.ts`):**
 
@@ -447,7 +447,7 @@ Placed after `app.enableVersioning(...)` (`main.ts:7`) so documented paths inclu
 | `@nestjs/swagger` (v12-compatible) | Decorators + `/docs` (R5) | **missing** — `pnpm add @nestjs/swagger` |
 | `class-validator`, `class-transformer` | Query DTO validation (R4) | present (`package.json`) |
 | `@nestjs/typeorm`, `typeorm`, `pg` | Entity/repository | present |
-| `@testcontainers/postgresql` (dev) | e2e DB (`docs/hlsd.md` → test/) | **missing** — `pnpm add -D @testcontainers/postgresql` |
+| `@testcontainers/postgresql` (dev) | e2e DB (`docs/design.md` → test/) | **missing** — `pnpm add -D @testcontainers/postgresql` |
 | CloudFront / WAF / RDS settings | §3.5 | Terraform, later |
 
 ## 6. Testing
