@@ -14,7 +14,7 @@ Deliver the read-only product catalog for the storefront: `GET /v1/products` (ke
 | R4 | Input is validated; invalid input → 400 with the shared `ErrorResponse`. |
 | R5 | Endpoints documented with `@nestjs/swagger`; docs served at `/docs` outside prod. |
 | R6 | Money is integer minor units + ISO-4217 currency. |
-| R7 | No stock in catalog payloads. Live stock is owned by the Inventory module (future Inventory HLSD, not yet written). |
+| R7 | No stock in catalog payloads. Live stock is owned by the Inventory module (future Inventory design, not yet written). |
 
 ### 1.1 Scope & boundaries
 
@@ -196,7 +196,7 @@ get(@Param('productId', new ParseUUIDPipe()) productId: string): Promise<Product
 
 ### 2.3 Live stock (reference only, R7)
 
-Owned by the Inventory module; its contract belongs in the future Inventory HLSD (not yet written). Catalog requirements to carry into it: uncached (`Cache-Control: no-store` + a CloudFront behaviour with `CachingDisabled`), keyed by `products.id`. If Inventory chooses a path under `/v1/products/*` (e.g. `/v1/products/{productId}/stock`), the CloudFront behaviour for it must be ordered **before** the cached `/v1/products*` behaviour — otherwise stock gets cached. Inventory owns that route in its own controller; catalog does not import it.
+Owned by the Inventory module; its contract belongs in the future Inventory design (not yet written). Catalog requirements to carry into it: uncached (`Cache-Control: no-store` + a CloudFront behaviour with `CachingDisabled`), keyed by `products.id`. If Inventory chooses a path under `/v1/products/*` (e.g. `/v1/products/{productId}/stock`), the CloudFront behaviour for it must be ordered **before** the cached `/v1/products*` behaviour — otherwise stock gets cached. Inventory owns that route in its own controller; catalog does not import it.
 
 ## 3. High-Level Solution Design
 
@@ -308,7 +308,7 @@ Out of this plan: `infra/**` (Terraform — handled separately; requirements in 
 
 **Migration:** `pnpm migration:generate src/database/migrations/CreateProducts` (script `package.json` builds first, uses `dist/database/data-source.js`). Review the generated file: add `CREATE EXTENSION IF NOT EXISTS pgcrypto` only if targeting PG < 13 (local is `postgres:17-alpine`, `docker-compose.yml`; RDS must be ≥ 13). New table only → backward-compatible, zero-downtime. `src/database/migrations/` does not exist yet; this is the first migration. Run via the one-off ECS task before the service update (`docs/design.md` → Migrations); locally `pnpm migration:run`. `DB_SYNCHRONIZE` stays `false` (`.env.example`).
 
-**Durability:** all fields are plain columns of a durable table; no transient source (cart/TTL) is read. Price and name are **live**, not snapshotted — Orders must snapshot `name`, `price_amount`, `currency` onto order lines at checkout (requirement for the future Orders HLSD, not yet written).
+**Durability:** all fields are plain columns of a durable table; no transient source (cart/TTL) is read. Price and name are **live**, not snapshotted — Orders must snapshot `name`, `price_amount`, `currency` onto order lines at checkout (requirement for the future Orders design, not yet written).
 
 **Downstream FK:** Inventory (`inventory.product_id`) and Cart (`cart_items.product_id`) will reference `products.id`. Products are never hard-deleted — retired via `status='archived'` — so those FKs can use `ON DELETE RESTRICT`.
 
@@ -480,7 +480,7 @@ Existing `test/app.e2e-spec.ts` boots `AppModule`, which needs a DB: move it ont
 
 | ID | Risk | Impact | Mitigation | Refs |
 |---|---|---|---|---|
-| RK1 | CDN-cached `priceAmount`/`status` can be up to ~120 s stale (`max-age + s-maxage + stale-while-revalidate`). | Customer charged a price different from the one displayed, or buys an archived product. | Cart/Checkout read `products.price_amount`/`currency`/`status` from the primary at add-to-cart and order placement and reject `archived`. Requirement for the future Cart/Checkout HLSD (not yet written); proposed interface: `ProductsModule` exports `ProductsService.findPurchasableByIds(ids): Promise<Product[]>` (module coupling, chosen over Cart reading `products` directly). Not implemented in this plan. | §1, §1.1, §3.2, §3.4, §3.5 |
+| RK1 | CDN-cached `priceAmount`/`status` can be up to ~120 s stale (`max-age + s-maxage + stale-while-revalidate`). | Customer charged a price different from the one displayed, or buys an archived product. | Cart/Checkout read `products.price_amount`/`currency`/`status` from the primary at add-to-cart and order placement and reject `archived`. Requirement for the future Cart/Checkout design (not yet written); proposed interface: `ProductsModule` exports `ProductsService.findPurchasableByIds(ids): Promise<Product[]>` (module coupling, chosen over Cart reading `products` directly). Not implemented in this plan. | §1, §1.1, §3.2, §3.4, §3.5 |
 | RK2 | Keyset cursor on `created_at`: JS `Date` is ms precision, Postgres `timestamptz` defaults to µs. | Rows skipped or duplicated at page boundaries. | `timestamptz(3)` columns; any precision change bumps cursor `v`. Covered by §6 e2e #2. | §2.1, §3.3, §6 |
 
 ### 7.2 Open questions

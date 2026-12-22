@@ -51,12 +51,12 @@ flash-commerce/
 
 ## How the pieces connect
 
-- **Credentials:** Store DB credentials in Secrets Manager (use RDS `manage_master_user_password`). Pass them to the container through the task definition's `secrets`. Don't put them in env files.
+- **Credentials:** Store DB credentials in Secrets Manager (use RDS `manage_master_user_password`). Pass them to the container through the task definition's `secrets`.
 - **SQS access:** The task role grants `sqs:SendMessage` on the queue ARN. The AWS SDK picks up these credentials automatically, so no access keys are needed. Pass the queue URL as an env var from Terraform outputs.
 - **Migrations:** Run them as a one-off ECS task (`aws ecs run-task`) before updating the service. Don't run them on app startup.
 - **GitHub → AWS:** Use OIDC to assume an IAM role. Don't store AWS keys in GitHub. Use GitHub environments (`dev`, `prod`) with required reviewers before prod.
 - **Who owns what:** Terraform manages the task definition as a template. CI registers new revisions with the image tag, so add `lifecycle { ignore_changes = [task_definition] }` on the ECS service. Otherwise Terraform and CI will fight over the deployed version.
-- **Reliable publishing (optional):** If a DB write and its SQS message must both happen, use an outbox table. Write the message to the table in the same transaction, then have a worker publish it to SQS.
+- **Reliable publishing:** If a DB write and its SQS message must both happen, use an outbox table. Write the message to the table in the same transaction, then have a worker publish it to SQS.
 
 ## Business logic (MVP scope)
 
