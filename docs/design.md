@@ -28,7 +28,7 @@ flash-commerce/
 │       │   ├── entities/
 │       │   └── dto/
 │       └── products/
-├── test/                          # e2e (Testcontainers Postgres + LocalStack SQS)
+├── test/                          # e2e against compose Postgres (throwaway DB per run) + LocalStack SQS
 ├── docker-compose.yml             # local Postgres + LocalStack
 ├── Dockerfile                     # multi-stage, non-root user, runs `node dist/main`
 ├── infra/

@@ -272,8 +272,8 @@ src/
     │   └── product-cursor.spec.ts            [NEW]
     └── product-status.enum.ts                [NEW] ProductStatus { Draft='draft', Active='active', Archived='archived' }
 test/
-├── products.e2e-spec.ts                      [NEW] Testcontainers Postgres, runs migrations + seed
-└── app.e2e-spec.ts                           (context) boots AppModule; will need the same DB container
+├── products.e2e-spec.ts                      [NEW] runs against a throwaway DB created on the compose/CI Postgres (migrations + seed)
+└── app.e2e-spec.ts                           (context) boots AppModule; will need the same DB
 package.json                                  [MOD] scripts: "seed": "node dist/database/seeds/run-seeds.js"; deps §5
 .env.example                                  [MOD] SWAGGER_ENABLED, CATALOG_CACHE_CONTROL
 ```
@@ -447,7 +447,7 @@ Placed after `app.enableVersioning(...)` (`main.ts:7`) so documented paths inclu
 | `@nestjs/swagger` (v12-compatible) | Decorators + `/docs` (R5) | **missing** — `pnpm add @nestjs/swagger` |
 | `class-validator`, `class-transformer` | Query DTO validation (R4) | present (`package.json`) |
 | `@nestjs/typeorm`, `typeorm`, `pg` | Entity/repository | present |
-| `@testcontainers/postgresql` (dev) | e2e DB (`docs/design.md` → test/) | **missing** — `pnpm add -D @testcontainers/postgresql` |
+| Postgres 17 for e2e | `docker compose up -d postgres` locally; GitHub Actions `services: postgres` (`postgres:17-alpine`) in CI | compose present; CI workflow not yet written |
 | CloudFront / WAF / RDS settings | §3.5 | Terraform, later |
 
 ## 6. Testing
@@ -461,7 +461,7 @@ Unit (Vitest, `*.spec.ts`, `vitest.config.ts`):
 | `products.service.spec.ts` | `list` requests `limit+1`, trims and sets `nextCursor`; last page → `nextCursor: null`; correct `ORDER BY`/row-value operator per sort; `get` uses `In(['active','archived'])`; `null` → `NotFoundException` | R1, R2 |
 | `products.controller.spec.ts` | delegates to service; `Cache-Control` set from config on 200 | R3 |
 
-E2E (`test/products.e2e-spec.ts`, `vitest.config.e2e.ts`, Testcontainers Postgres 17, `migration:run` + seed in `beforeAll`, app bootstrapped with the same global pipes as `main.ts` — extract a `configureApp(app)` helper used by both to avoid drift):
+E2E (`test/products.e2e-spec.ts`, `vitest.config.e2e.ts`). No extra container tooling: a Vitest `globalSetup` (`test/support/global-setup.ts`) connects to the already-running Postgres 17 (compose locally, `services: postgres` in CI) using `DB_*`, creates a throwaway `flash_e2e_<ts>_<pid>` database, runs migrations + seed, and drops it on teardown, so the dev DB is never touched. The app is bootstrapped with the same global pipes as `main.ts` — extract a `configureApp(app)` helper used by both to avoid drift. Cases:
 
 1. `GET /v1/products` → 200, only `active`, newest first, `Cache-Control` present. (R1, R3)
 2. Walk all pages with `limit=2` for each sort → union equals the full active set, no duplicates, including rows with equal `created_at`/`price_amount` (tie-break). (R1, keyset RISKY)
@@ -472,7 +472,7 @@ E2E (`test/products.e2e-spec.ts`, `vitest.config.e2e.ts`, Testcontainers Postgre
 7. No response body contains a `stock`/`quantity` key. (R7)
 8. With `SWAGGER_ENABLED=true`, `GET /docs-json` contains `listProducts` and `getProduct` operationIds. (R5)
 
-Existing `test/app.e2e-spec.ts` boots `AppModule`, which needs a DB: move it onto the same Testcontainers setup, or delete it together with `AppController`'s hello route.
+Existing `test/app.e2e-spec.ts` boots `AppModule`, which needs a DB: run it against the same Postgres setup, or delete it together with `AppController`'s hello route.
 
 ## 7. Risks & open questions
 
