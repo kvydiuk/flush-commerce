@@ -22,7 +22,7 @@ Public, no auth.
 
 | Operation | Route | Params | Responses |
 |---|---|---|---|
-| `listProducts` | `GET /v1/products` | `status` ∈ {`active`,`archived`} = `active`; `sort` ∈ {`newest`,`price_asc`,`price_desc`} = `newest`; `limit` 1–50 = 20; `cursor` | 200 `ProductPage`, 400 |
+| `listProducts` | `GET /v1/products` | `status` ∈ {`active`,`archived`} = `active`; `sort` ∈ {`newest`,`price_asc`,`price_desc`} = `newest`; `page` ≥ 1 = 1; `limit` 1–50 = 20 | 200 `ProductPage`, 400 |
 | `getProduct` | `GET /v1/products/{productId}` | `productId` UUID | 200 `Product`, 400, 404 |
 
 **Rules**
@@ -34,7 +34,9 @@ Public, no auth.
 
 ### 2.1 Pagination
 
-Keyset pagination, with `id` as the tie-break:
+Offset pagination (`page`, `limit`). The catalog is small, so deep-offset cost doesn't matter, and offset gives page numbers and a `total`. A page past the end returns `items: []`.
+
+`id` is always the final sort key. Without it, rows with the same price or `created_at` have no fixed order, and Postgres may return them in a different order for each `OFFSET`, causing duplicates or gaps across pages.
 
 | `sort` | Order |
 |---|---|
@@ -42,11 +44,9 @@ Keyset pagination, with `id` as the tie-break:
 | `price_asc` | `price_amount ASC, id ASC` |
 | `price_desc` | `price_amount DESC, id DESC` |
 
-**Cursor:** opaque `base64url(JSON {v, st: status, s: sort, k: sortKey, id})`.
+Rows published or archived while a user is paging shift later pages by one. That's acceptable for a small, rarely-edited catalog.
 
-- **Bound to its query.** A cursor reused with a different `status` or `sort` → 400.
-- **Versioned.** Changing the encoding bumps `v`; old cursors then 400 and clients restart from page 1.
-- **Not signed.** Tampering can only move the page window within publicly visible rows.
+If the catalog grows and deep-page performance or page shifting becomes a concern, switch to cursor (keyset) pagination. The same indexes support it. It changes the API contract (`cursor` instead of `page`, no `total`), so add it as a new param or a new version.
 
 ### 2.2 Schemas
 
@@ -65,13 +65,15 @@ Product:
     currency:    { type: string, pattern: '^[A-Z]{3}$' }
     imageUrl:    { type: string, format: uri, nullable: true }
     status:      { type: string, enum: [active, archived] }
-    createdAt:   { type: string, format: date-time }  # UTC, ms precision
+    createdAt:   { type: string, format: date-time }
     updatedAt:   { type: string, format: date-time }
 ProductPage:
-  required: [items, nextCursor]
+  required: [items, page, limit, total]
   properties:
-    items:      { type: array, items: { $ref: Product }, maxItems: 50 }
-    nextCursor: { type: string, nullable: true }
+    items: { type: array, items: { $ref: Product }, maxItems: 50 }
+    page:  { type: integer, minimum: 1 }
+    limit: { type: integer, minimum: 1, maximum: 50 }
+    total: { type: integer, minimum: 0 }  # matching products for this status
 ```
 
 ### 2.3 Live stock (owned by Inventory)
@@ -96,10 +98,10 @@ Table `products`:
 | `currency` | `char(3)` | no | `'AUD'` | `CHECK ~ '^[A-Z]{3}$'`; single currency in MVP |
 | `image_url` | `varchar(2048)` | yes | — | |
 | `status` | enum `draft`,`active`,`archived` | no | `'draft'` | |
-| `created_at` | `timestamptz(3)` | no | `now()` | ms precision (RK2) |
-| `updated_at` | `timestamptz(3)` | no | `now()` | |
+| `created_at` | `timestamptz` | no | `now()` | |
+| `updated_at` | `timestamptz` | no | `now()` | |
 
-**Indexes:** `(status, created_at, id)` and `(status, price_amount, id)`, one per sort. Each serves both ASC and DESC scans.
+**Indexes:** `(status, created_at, id)` and `(status, price_amount, id)`, one per sort.
 
 **Lifecycle**
 
@@ -110,7 +112,7 @@ Table `products`:
 
 | Resource | Requirement |
 |---|---|
-| CloudFront `/v1/products*` | **Cache key:** query whitelist `status,sort,limit,cursor`; no cookies; no headers (esp. `Authorization`). **TTL:** min 0, default 0, max 300, so origin `Cache-Control` drives caching. |
+| CloudFront `/v1/products*` | **Cache key:** query whitelist `status,sort,page,limit`; no cookies; no headers (esp. `Authorization`). **TTL:** min 0, default 0, max 300, so origin `Cache-Control` drives caching. |
 | CloudFront stock behaviour | §2.3. |
 | AWS WAF | Rate-based rule on the distribution. |
 | RDS Postgres | Engine ≥ 13 (`gen_random_uuid()`). |
@@ -124,7 +126,6 @@ Table `products`:
 | ID | Risk | Mitigation |
 |---|---|---|
 | RK1 | Cached price or status is up to ~120 s stale → wrong charge, or an archived product gets bought. | Cart and Checkout read price, currency and status from the primary and reject `archived`. Proposed: `ProductsModule` exports `findPurchasableByIds(ids)` instead of Cart querying `products` directly. Belongs to the Cart/Checkout design. |
-| RK2 | JS `Date` has ms precision; Postgres `timestamptz` defaults to µs → cursors skip or duplicate rows at page boundaries. | `timestamptz(3)`. Any precision change bumps the cursor `v`. |
 
 | ID | Question | Assumption | If changed |
 |---|---|---|---|

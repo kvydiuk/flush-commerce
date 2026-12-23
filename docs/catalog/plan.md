@@ -1,6 +1,6 @@
 # Catalog (Products) — Implementation Plan
 
-Implements [`design.md`](./design.md). Risk IDs (RK1, RK2) refer to that document.
+Implements [`design.md`](./design.md). Risk IDs (RK1) refer to that document.
 
 ## 1. Files
 
@@ -15,7 +15,7 @@ src/
 │   ├── migrations/<ts>-CreateProducts.ts  [NEW] first migration in the repo
 │   └── seeds/
 │       ├── run-seeds.ts                   [NEW] standalone DataSource; upsert by sku; refuses NODE_ENV=production unless SEED_ALLOW_PROD=true
-│       └── products.seed.ts               [NEW] fixtures: active/archived/draft mix, incl. equal created_at and price_amount (tie-break)
+│       └── products.seed.ts               [NEW] fixtures: active/archived/draft mix, incl. equal created_at and price_amount (id tie-break)
 └── modules/products/
     ├── products.module.ts                 [MOD] TypeOrmModule.forFeature([Product]); providers ProductsService, ProductMapper; no exports yet
     ├── products.controller.ts             [MOD] version '1'; list() + get()
@@ -26,8 +26,7 @@ src/
     ├── dto/product.dto.ts                 [NEW]
     ├── dto/product-page.dto.ts            [NEW]
     ├── mappers/product.mapper.ts          [NEW] the only place that shapes the payload
-    ├── pagination/product-sort.ts         [NEW] PRODUCT_SORTS; sort → { column, direction, operator }
-    └── pagination/product-cursor.ts       [NEW] encode/decode/validate (v1)
+    └── product-sort.ts                    [NEW] PRODUCT_SORTS; sort → { column, direction }
 test/
 ├── support/global-setup.ts                [NEW] throwaway DB per run
 └── products.e2e-spec.ts                   [NEW]
@@ -97,26 +96,23 @@ export class ProductsController {
 |---|---|
 | `status = 'active'` | `@IsOptional() @IsIn(['active','archived'])` `@ApiPropertyOptional({ enum, default })` |
 | `sort = 'newest'` | `@IsOptional() @IsIn(PRODUCT_SORTS)` `@ApiPropertyOptional({ enum, default })` |
+| `page = 1` | `@IsOptional() @Type(() => Number) @IsInt() @Min(1)` `@ApiPropertyOptional({ type: 'integer', minimum: 1, default: 1 })` |
 | `limit = 20` | `@IsOptional() @Type(() => Number) @IsInt() @Min(1) @Max(50)` `@ApiPropertyOptional({ type: 'integer', minimum: 1, maximum: 50, default: 20 })` |
-| `cursor` | `@IsOptional() @IsString() @MaxLength(512)` `@ApiPropertyOptional()` |
 
-The cursor is decoded in the service, not in the DTO. Every response DTO field carries `@ApiProperty` matching the design schema, with `nullable: true` on `description` and `imageUrl`.
+Every response DTO field carries `@ApiProperty` matching the design schema, with `nullable: true` on `description` and `imageUrl`.
 
 ### Service
 
 - **`list`:**
-  - `createQueryBuilder('p').where('p.status = :status')`.
-  - With a cursor, add a row-value `andWhere`: `(col, p.id) < (:k, :id)` for DESC sorts, `>` for ASC.
-  - Then `.orderBy(column, dir).addOrderBy('p.id', dir).take(limit + 1)`.
-  - If `limit + 1` rows come back, drop the last and encode `nextCursor` from the last kept row; otherwise `nextCursor: null`.
+  - `createQueryBuilder('p').where('p.status = :status').orderBy(column, dir).addOrderBy('p.id', dir).skip((page - 1) * limit).take(limit).getManyAndCount()`.
+  - Return `{ items, page, limit, total }`.
 - **`get`:** `findOneBy({ id, status: In([Active, Archived]) })`; `null` → `NotFoundException(\`Product ${id} not found\`)`.
-- **Cursor `k`:** `createdAt.toISOString()` for `newest`, `priceAmount` otherwise. Decode errors throw `BadRequestException('Invalid cursor')`.
 
 ### Entity & migration
 
 - `@PrimaryGeneratedColumn('uuid')`.
 - `@Column({ type: 'enum', enum: ProductStatus, enumName: 'product_status', default: Draft })`.
-- `@CreateDateColumn` / `@UpdateDateColumn` with `{ type: 'timestamptz', precision: 3 }` (RK2).
+- `@CreateDateColumn` / `@UpdateDateColumn` with `{ type: 'timestamptz' }`.
 - Explicit snake_case `name:` on every column; `CHECK` and index names as in the design (`CHK_products_*`, `IDX_products_status_*`, `UQ_products_*`).
 
 Generate the migration, then review it:
@@ -135,21 +131,19 @@ pnpm migration:run
 
 | Spec | Cases |
 |---|---|
-| `product-cursor.spec.ts` | Round-trip per sort; `k` type per sort; garbage, invalid base64 or unknown `v` → 400; `st`/`s` mismatch → 400. |
 | `product.mapper.spec.ts` | All fields mapped; `null` description/imageUrl present as keys; ISO dates with ms. |
-| `products.service.spec.ts` | Requests `limit + 1`, trims, sets `nextCursor`; last page → `null`; correct order and operator per sort; `get` filters out draft; missing → `NotFoundException`. |
+| `products.service.spec.ts` | Correct skip/take from `page`/`limit`; order per sort with `id` tie-break; returns `total`; `get` filters out draft; missing → `NotFoundException`. |
 | `products.controller.spec.ts` | Delegates to service; sets `Cache-Control` from config. |
 
 **E2E.** `test/support/global-setup.ts` connects to the running Postgres 17 (compose locally, `services: postgres` in CI). It creates `flash_e2e_<ts>_<pid>`, runs migrations and the seed, and drops the database on teardown. The app is bootstrapped via `configureApp`.
 
 1. List → 200, only active, newest first, `Cache-Control` set.
-2. Walk all pages with `limit=2` for each sort → the union equals the active set with no duplicates, including tie rows (RK2).
+2. Walk all pages with `limit=2` for each sort → the union equals the active set with no duplicates, including tie rows; `total` matches; a page past the end → `items: []`.
 3. `?status=archived` → only archived; `?status=draft` → 400.
-4. `?limit=0`, `?limit=51`, `?sort=foo`, `?utm_source=x` → 400 `ErrorResponse`.
-5. Cursor from `newest` reused with `price_asc` → 400.
-6. Get active → 200; archived → 200; draft → 404; random UUID → 404; `not-a-uuid` → 400.
-7. No body contains a `stock` or `quantity` key.
-8. With `SWAGGER_ENABLED=true`, `/docs-json` contains both operationIds.
+4. `?page=0`, `?limit=0`, `?limit=51`, `?sort=foo`, `?utm_source=x` → 400 `ErrorResponse`.
+5. Get active → 200; archived → 200; draft → 404; random UUID → 404; `not-a-uuid` → 400.
+6. No body contains a `stock` or `quantity` key.
+7. With `SWAGGER_ENABLED=true`, `/docs-json` contains both operationIds.
 
 The existing `test/app.e2e-spec.ts` boots `AppModule`, which now needs the database. Either point it at the same setup, or delete it together with the hello route.
 
