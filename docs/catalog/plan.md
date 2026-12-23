@@ -143,7 +143,6 @@ pnpm migration:run
 4. `?page=0`, `?limit=0`, `?limit=51`, `?sort=foo`, `?utm_source=x` → 400 `ErrorResponse`.
 5. Get active → 200; archived → 200; draft → 404; random UUID → 404; `not-a-uuid` → 400.
 6. No body contains a `stock` or `quantity` key.
-7. With `SWAGGER_ENABLED=true`, `/docs-json` contains both operationIds.
 
 The existing `test/app.e2e-spec.ts` boots `AppModule`, which now needs the database. Either point it at the same setup, or delete it together with the hello route.
 
