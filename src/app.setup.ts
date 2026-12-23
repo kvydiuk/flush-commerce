@@ -11,7 +11,6 @@ export function configureApp(app: INestApplication): void {
     new ValidationPipe({
       transform: true,
       whitelist: true,
-      // Unknown query params → 400; bounds the CDN cache key space.
       forbidNonWhitelisted: true,
     }),
   );
