@@ -36,4 +36,4 @@ Run the production image locally: `docker compose --profile app up --build`
 
 ## Status
 
-Work in progress. Implemented: catalog (`products`), health, config, DB/migrations. Planned: cart, inventory reservations, checkout/orders, mock payments, SQS outbox, Terraform infra.
+Work in progress. Implemented: catalog (`products`), health, config, DB/migrations, CI (GitHub Actions: lint, unit, build, e2e against Postgres). Planned: cart, inventory reservations, checkout/orders, mock payments, SQS outbox, Terraform infra.
