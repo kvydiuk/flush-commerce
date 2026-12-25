@@ -23,6 +23,7 @@ import { ListProductsQueryDto } from './dto/list-products.query.dto.js';
 import { ProductPageDto } from './dto/product-page.dto.js';
 import { ProductDto } from './dto/product.dto.js';
 import { ProductsService } from './products.service.js';
+import { ProductMapper } from './mappers/product.mapper.js';
 
 @ApiTags('products')
 @Controller({ path: 'products', version: '1' })
@@ -31,6 +32,7 @@ export class ProductsController {
     private readonly productsService: ProductsService,
     @Inject(catalogConfig.KEY)
     private readonly catalog: ConfigType<typeof catalogConfig>,
+    private readonly mapper: ProductMapper,
   ) {}
 
   @Get()
