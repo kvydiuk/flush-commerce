@@ -28,7 +28,7 @@ Run the production image locally: `docker compose --profile app up --build`
 |---|---|
 | `pnpm start:dev` | Run with watch mode |
 | `pnpm build` / `pnpm start:prod` | Build and run `dist/main` |
-| `pnpm lint` / `pnpm format` | oxlint / prettier |
+| `pnpm lint` / `pnpm format` / `pnpm format:check` | oxlint / prettier (write / check only) |
 | `pnpm test` / `pnpm test:e2e` / `pnpm test:cov` | Unit, e2e, coverage |
 | `pnpm migration:generate <path>` | Generate migration from entity changes |
 | `pnpm migration:run` / `migration:revert` / `migration:show` | Manage migrations (against `dist`, build first) |
