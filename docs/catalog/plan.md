@@ -8,7 +8,8 @@ Implements [`design.md`](./design.md). Risk IDs (RK1) refer to that document.
 src/
 ├── main.ts                                [MOD] call configureApp(app); Swagger at /docs when SWAGGER_ENABLED=true
 ├── app.setup.ts                           [NEW] configureApp(app): versioning + global ValidationPipe; shared with e2e
-├── app.module.ts                          [MOD] ConfigModule.forRoot({ load: [catalogConfig] })
+├── app.module.ts                          [MOD] ConfigModule.forRoot({ load: [catalogConfig] }); hello route removed
+├── health/health.controller.ts            [NEW] GET /health (version-neutral, no DB check) for the ALB
 ├── common/dto/error-response.dto.ts       [NEW] ErrorResponseDto
 ├── config/catalog.config.ts               [NEW] registerAs('catalog', () => ({ cacheControl }))
 ├── database/
@@ -29,6 +30,7 @@ src/
     └── product-sort.ts                    [NEW] PRODUCT_SORTS; sort → { column, direction }
 test/
 ├── support/global-setup.ts                [NEW] throwaway DB per run
+├── support/create-app.ts                  [NEW] boots AppModule against that DB via configureApp
 └── products.e2e-spec.ts                   [NEW]
 package.json                               [MOD] "seed": "node dist/database/seeds/run-seeds.js"
 .env.example                               [MOD] SWAGGER_ENABLED, CATALOG_CACHE_CONTROL
@@ -144,7 +146,7 @@ pnpm migration:run
 5. Get active → 200; archived → 200; draft → 404; random UUID → 404; `not-a-uuid` → 400.
 6. No body contains a `stock` or `quantity` key.
 
-The existing `test/app.e2e-spec.ts` boots `AppModule`, which now needs the database. Either point it at the same setup, or delete it together with the hello route.
+`test/app.e2e-spec.ts` and the hello route are deleted; `GET /health` → 200 is covered in `products.e2e-spec.ts`.
 
 ## 4. Rollout
 
