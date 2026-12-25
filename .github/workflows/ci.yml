@@ -40,6 +40,8 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 10
 
+    needs: check
+
     services:
       postgres:
         image: postgres:17-alpine
